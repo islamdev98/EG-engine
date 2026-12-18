@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cfloat>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -414,9 +415,13 @@ void EditorPanels::Draw(Scene& scene, SceneViewportRenderer& viewport,
 
     DrawSceneToolbar(scene);
     m_runtimeSession.Advance(ImGui::GetIO().DeltaTime, [this](Scene& runtimeScene, double step) {
+        // Scripts run first so physics sees (and, for simulated bodies, overrides) their changes.
+        if (m_scripts)
+            m_scripts->Tick(runtimeScene, step);
         if (m_physics)
             m_physics->Step(runtimeScene, static_cast<float>(step));
     });
+    DrainScriptMessages();
     Scene& frameScene = m_runtimeSession.RuntimeScene() != nullptr
         ? *m_runtimeSession.RuntimeScene() : scene;
 
@@ -576,6 +581,7 @@ void EditorPanels::DrawSceneToolbar(Scene& scene)
         toolbar.Place(62.0F);
         if (ImGui::Button("Play")) {
             m_runtimeSession.Start(scene);
+            StartScripts(*m_runtimeSession.RuntimeScene());
             m_physics = std::make_unique<PhysicsWorld>(*m_runtimeSession.RuntimeScene(),
                 [this](const SceneObject& object, Vec3& low, Vec3& high) {
                     return m_modelCache.BoundsFor(object, low, high);
@@ -601,6 +607,7 @@ void EditorPanels::DrawSceneToolbar(Scene& scene)
         }
         toolbar.Place(60.0F);
         if (ImGui::Button("Stop")) {
+            StopScripts();
             m_physics.reset();
             m_runtimeSession.Stop();
             SetStatus("Edit mode");
@@ -632,9 +639,138 @@ void EditorPanels::DrawSceneToolbar(Scene& scene)
 void EditorPanels::SetStatus(std::string message)
 {
     m_status = std::move(message);
-    m_consoleMessages.push_back(m_status);
+    AppendConsole(m_status);
+}
+
+void EditorPanels::AppendConsole(std::string line)
+{
+    m_consoleMessages.push_back(std::move(line));
     if (m_consoleMessages.size() > 100)
         m_consoleMessages.pop_front();
+}
+
+void EditorPanels::SetScriptingConfig(ScriptRuntimeConfig config)
+{
+    m_scriptConfig = std::move(config);
+    m_scriptConfigSet = true;
+}
+
+std::filesystem::path EditorPanels::ScriptBaseDirectory() const
+{
+    // Same rule as model paths: relative to the folder of the scene file.
+    return std::filesystem::path(std::string(m_scenePath)).parent_path();
+}
+
+void EditorPanels::StartScripts(Scene& runtimeScene)
+{
+    m_scriptErrorShown = false;
+    const bool anyScript = std::any_of(runtimeScene.Objects().begin(), runtimeScene.Objects().end(),
+        [](const SceneObject& object) { return !object.script.empty(); });
+    if (!anyScript)
+        return;
+    if (!m_scripts) {
+        if (!m_scriptConfigSet) {
+            SetStatus("Scripting is not configured in this build");
+            return;
+        }
+        std::string error;
+        m_scripts = CreateScriptRuntime(m_scriptConfig, &error);
+        if (!m_scripts) {
+            SetStatus("Scripts did not run: " + error);
+            return;
+        }
+    }
+    m_scripts->Begin(runtimeScene, ScriptBaseDirectory());
+    DrainScriptMessages();
+}
+
+void EditorPanels::StopScripts()
+{
+    if (!m_scripts)
+        return;
+    m_scripts->End();
+    DrainScriptMessages();
+}
+
+void EditorPanels::DrainScriptMessages()
+{
+    if (!m_scripts)
+        return;
+    for (ScriptMessage& message : m_scripts->TakeMessages()) {
+        if (message.level == ScriptLogLevel::Error && !m_scriptErrorShown) {
+            m_scriptErrorShown = true;
+            m_status = "Script error (see Console)";
+        }
+        const char* prefix = message.level == ScriptLogLevel::Error ? "[error] "
+            : message.level == ScriptLogLevel::Warning ? "[warning] " : "";
+        AppendConsole(prefix + std::move(message.text));
+    }
+}
+
+void EditorPanels::DrawScriptField(SceneObject& object, bool& editActivated, bool& editCommitted)
+{
+    ImGui::SeparatorText("Script");
+    ImGui::BeginDisabled(m_runtimeSession.IsPlaying());
+    if (m_scriptEditObjectId != object.id || !m_scriptFieldActive) {
+        m_scriptEdit = object.script;
+        m_scriptEditObjectId = object.id;
+    }
+    const char* preview = object.script.empty() ? "(none)" : object.script.c_str();
+    if (ImGui::BeginCombo("Script file", preview)) {
+        if (ImGui::IsWindowAppearing()) {
+            // Scan once per opening: the folder may have changed since the last time.
+            m_scriptChoices.clear();
+            std::filesystem::path base = ScriptBaseDirectory();
+            if (base.empty()) base = ".";
+            std::error_code ec;
+            std::filesystem::recursive_directory_iterator it(
+                base, std::filesystem::directory_options::skip_permission_denied, ec);
+            for (; !ec && it != std::filesystem::recursive_directory_iterator() &&
+                   m_scriptChoices.size() < 300; it.increment(ec)) {
+                if (it.depth() > 3) { it.disable_recursion_pending(); continue; }
+                if (!it->is_regular_file(ec)) continue;
+                const std::u8string relative = it->path().lexically_relative(base).generic_u8string();
+                std::string text(reinterpret_cast<const char*>(relative.data()), relative.size());
+                if (!text.empty() && IsValidScriptPath(text) && text != "..")
+                    m_scriptChoices.push_back(std::move(text));
+            }
+            std::sort(m_scriptChoices.begin(), m_scriptChoices.end());
+        }
+        if (ImGui::Selectable("(none)", object.script.empty()) && !object.script.empty()) {
+            object.script.clear();
+            editActivated = editCommitted = true;
+        }
+        for (const std::string& choice : m_scriptChoices) {
+            if (ImGui::Selectable(choice.c_str(), choice == object.script) &&
+                choice != object.script) {
+                object.script = choice;
+                editActivated = editCommitted = true;
+            }
+        }
+        if (m_scriptChoices.empty())
+            ImGui::TextDisabled("No .ar files next to the scene file");
+        ImGui::EndCombo();
+    }
+    char buffer[260] = {};
+    std::snprintf(buffer, sizeof(buffer), "%s", m_scriptEdit.c_str());
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const bool typed = ImGui::InputTextWithHint("##scriptPath", "relative/path/to/script.ar",
+                                                buffer, sizeof(buffer));
+    m_scriptFieldActive = ImGui::IsItemActive();
+    editActivated |= ImGui::IsItemActivated();
+    editCommitted |= ImGui::IsItemDeactivatedAfterEdit();
+    if (typed) {
+        m_scriptEdit = buffer;
+        if (IsValidScriptPath(m_scriptEdit))
+            object.script = m_scriptEdit; // invalid text never reaches the object or the file
+    }
+    if (!IsValidScriptPath(m_scriptEdit)) {
+        ImGui::TextColored(ImVec4(0.95F, 0.45F, 0.40F, 1.0F),
+                           "Use a relative .ar path inside the scene folder.");
+    } else if (!object.script.empty() && !ScriptingCompiledIn()) {
+        ImGui::TextDisabled("This build has no scripting support; scripts will not run.");
+    }
+    ImGui::EndDisabled();
 }
 
 void EditorPanels::DrawConsole(const float height)
@@ -2035,6 +2171,8 @@ void EditorPanels::DrawProperties(Scene& scene)
         velocity("Spin (deg/s)", physics.angularVelocity, 2700.0F);
     }
     ImGui::EndDisabled();
+
+    DrawScriptField(*object, editActivated, editCommitted);
 
     ImGui::SeparatorText("Material");
     bool clearedTexture = false;

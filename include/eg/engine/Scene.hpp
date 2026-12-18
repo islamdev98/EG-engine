@@ -26,6 +26,12 @@ enum class ObjectType : std::uint8_t {
 std::string_view ObjectTypeName(ObjectType type);
 std::optional<ObjectType> ObjectTypeFromString(std::string_view name);
 
+// A script path is stored in scene files and later executed, so it must stay
+// inside the project folder. Valid means empty, or a relative path made of
+// non-empty components (no "..", no drive or root, no characters Windows
+// forbids in names) that ends in ".ar". Both separators are accepted.
+bool IsValidScriptPath(std::string_view path);
+
 struct Vec3 {
     float x = 0.0F;
     float y = 0.0F;
@@ -128,6 +134,10 @@ struct SceneObject {
     std::string modelPath;    // project-relative .fbx path
     std::uint64_t modelHash = 0; // content hash: dedupe + stale-file detection
     std::vector<Material> materialSlots; // one per imported submesh slot
+    // --- Scripting ---
+    // Project-relative .ar script run while playing; empty means none. Always
+    // valid per IsValidScriptPath, because the file is executed.
+    std::string script;
 };
 
 struct ObjectTemplate {

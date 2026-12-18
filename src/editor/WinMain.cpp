@@ -9,8 +9,30 @@
 
 #include <cstdint>
 #include <cwchar>
+#include <filesystem>
+#include <iterator>
+#include <system_error>
 
 namespace {
+
+// Script host files sit next to the executable (copied there by the build). A bundled
+// "python" folder, when present, is the Python runtime; otherwise the interpreter that the
+// build was configured with is used (development builds).
+eg::ScriptRuntimeConfig MakeScriptingConfig()
+{
+    eg::ScriptRuntimeConfig config;
+    wchar_t buffer[MAX_PATH * 4]{};
+    const DWORD length = GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(std::size(buffer)));
+    if (length == 0 || length >= std::size(buffer))
+        return config;
+    const std::filesystem::path directory = std::filesystem::path(buffer).parent_path();
+    config.scriptingDirectory = directory / "scripting";
+    config.libraryDirectory = config.scriptingDirectory;
+    std::error_code ignored;
+    if (std::filesystem::exists(directory / "python" / "Lib", ignored))
+        config.pythonHome = directory / "python";
+    return config;
+}
 
 constexpr int kIconResourceId = 101;
 eg::render::DiligentRenderer* g_renderer = nullptr;
@@ -380,6 +402,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int showCo
 
     eg::Scene scene;
     eg::editor::EditorPanels editor;
+    editor.SetScriptingConfig(MakeScriptingConfig());
     eg::editor::SceneViewportRenderer viewport;
     g_editor = &editor;
     MSG message{};

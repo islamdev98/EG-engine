@@ -22,8 +22,10 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <string>
 #include <string_view>
 #include <type_traits>
+#include <vector>
 
 static_assert(std::is_abstract_v<eg::render::IRenderer>);
 
@@ -365,8 +367,8 @@ void TestModelObjects()
     std::string encoded;
     std::string error;
     Check(eg::SerializeScene(scene, encoded, &error), "model scene serializes: " + error);
-    Check(encoded.find("\"version\": 8") != std::string::npos,
-          "model data is written as scene format version 8");
+    Check(encoded.find("\"version\": 9") != std::string::npos,
+          "model data is written as scene format version 9");
     eg::Scene loaded;
     Check(eg::DeserializeScene(encoded, loaded, &error), "model scene deserializes: " + error);
     const eg::SceneObject* loadedInstance = loaded.FindObject(instanceId);
@@ -387,6 +389,104 @@ void TestModelObjects()
           "model content hash is deterministic");
     Check(eg::ComputeModelContentHash(fixture.parent_path() / "missing.fbx") == 0,
           "unreadable model files hash to zero");
+}
+
+void TestScriptPaths()
+{
+    Check(eg::IsValidScriptPath(""), "an empty script path means no script");
+    for (const char* valid : {"spin.ar", "scripts/spin.ar", "scripts\\spin.ar", "Spin.AR",
+                              "a/b/c/d.ar", "\xd8\xaf\xd9\x88\xd8\xb1\xd8\xa7\xd9\x86.ar",
+                              "scripts/\xd8\xaf\xd9\x88\xd8\xb1.ar"}) {
+        Check(eg::IsValidScriptPath(valid), std::string("valid script path accepted: ") + valid);
+    }
+    const std::string tooLong = std::string(300, 'a') + ".ar";
+    for (const std::string& invalid : std::vector<std::string>{
+             ".ar", "spin", "spin.py", "spin.ar.txt", "/abs/spin.ar", "\\abs\\spin.ar",
+             "C:\\x\\spin.ar", "C:spin.ar", "..\\spin.ar", "../spin.ar", "a/../b.ar",
+             "a//b.ar", "a\\\\b.ar", "a/b.ar/", "spin.ar\n", "sp\tin.ar", "spin?.ar",
+             "sp*in.ar", "sp|in.ar", "sp\"in.ar", "sp<in.ar", "sp>in.ar", tooLong}) {
+        Check(!eg::IsValidScriptPath(invalid), "unsafe script path rejected: " + invalid);
+    }
+}
+
+void TestScriptSerialization()
+{
+    eg::Scene source;
+    const std::uint64_t cubeId = source.AddObject(eg::ObjectType::Cube).id;
+    source.FindObject(cubeId)->script = "scripts/spin.ar";
+    const std::uint64_t sphereTemplate = source.FindOrCreateTemplate(eg::ObjectType::Sphere);
+    source.FindTemplate(sphereTemplate)->prototype.script = "scripts/bounce.ar";
+
+    const std::uint64_t copyId = source.DuplicateObject(cubeId);
+    Check(copyId != 0 && source.FindObject(copyId)->script == "scripts/spin.ar",
+          "duplicating an object keeps its script");
+    const std::uint64_t instanceId = source.Instantiate(sphereTemplate);
+    Check(instanceId != 0 && source.FindObject(instanceId)->script == "scripts/bounce.ar",
+          "instances inherit the script of their library master");
+
+    std::string encoded;
+    std::string error;
+    Check(eg::SerializeScene(source, encoded, &error), "scripted scene serializes: " + error);
+    Check(encoded.find("\"version\": 9") != std::string::npos &&
+          encoded.find("\"script\": \"scripts/spin.ar\"") != std::string::npos,
+          "script paths are written in scene format version 9");
+    eg::Scene loaded;
+    Check(eg::DeserializeScene(encoded, loaded, &error), "scripted scene loads: " + error);
+    Check(loaded.FindObject(cubeId) != nullptr &&
+          loaded.FindObject(cubeId)->script == "scripts/spin.ar" &&
+          loaded.FindObject(copyId)->script == "scripts/spin.ar" &&
+          loaded.FindObject(instanceId)->script == "scripts/bounce.ar" &&
+          loaded.FindTemplate(sphereTemplate)->prototype.script == "scripts/bounce.ar",
+          "object and library prototype scripts round-trip");
+
+    // Version 8 documents predate scripts: the field is neither required nor read.
+    std::string legacy = encoded;
+    legacy.replace(legacy.find("\"version\": 9"), std::string("\"version\": 9").size(),
+                   "\"version\": 8");
+    eg::Scene legacyScene;
+    Check(eg::DeserializeScene(legacy, legacyScene, &error), "version 8 scenes still load: " + error);
+    Check(legacyScene.FindObject(cubeId)->script.empty(),
+          "version 8 scenes load without scripts");
+
+    // Version 9 requires the field, and the path is validated before it can run.
+    std::string missing = encoded;
+    while (missing.find("\"script\":") != std::string::npos)
+        missing.replace(missing.find("\"script\":"), 9, "\"scrapt\":");
+    eg::Scene rejected;
+    Check(!eg::DeserializeScene(missing, rejected, &error),
+          "version 9 scenes without a script field are rejected");
+    std::string escaping = encoded;
+    escaping.replace(escaping.find("scripts/spin.ar"), std::string("scripts/spin.ar").size(),
+                     "..\\\\evil.ar");
+    Check(!eg::DeserializeScene(escaping, rejected, &error),
+          "scenes whose script path escapes the project are rejected");
+    std::string absolute = encoded;
+    absolute.replace(absolute.find("scripts/spin.ar"), std::string("scripts/spin.ar").size(),
+                     "C:\\\\evil.ar");
+    Check(!eg::DeserializeScene(absolute, rejected, &error),
+          "scenes with an absolute script path are rejected");
+
+    source.FindObject(cubeId)->script = "../evil.ar";
+    Check(!eg::SerializeScene(source, encoded, &error) &&
+          error.find("script") != std::string::npos,
+          "an unsafe script path is refused on save");
+}
+
+void TestScriptEditsAreUndoable()
+{
+    eg::Scene scene;
+    const std::uint64_t id = scene.AddObject(eg::ObjectType::Cube).id;
+    const eg::SceneObject before = *scene.FindObject(id);
+    eg::SceneObject after = before;
+    after.script = "scripts/spin.ar";
+    *scene.FindObject(id) = after;
+
+    eg::editor::EditorHistory history;
+    history.PushObjectEdit(before, after);
+    Check(history.Undo(scene) && scene.FindObject(id)->script.empty(),
+          "undo restores the previous script (script counts as an edit)");
+    Check(history.Redo(scene) && scene.FindObject(id)->script == "scripts/spin.ar",
+          "redo re-applies the script");
 }
 
 void TestWorldMatrix()
@@ -733,8 +833,8 @@ void TestSceneSerialization()
     std::string error;
     Check(eg::SerializeScene(source, encoded, &error), "scene serializes: " + error);
     Check(encoded.find("eg-engine-scene") != std::string::npos, "scene document has a format marker");
-    Check(encoded.find("\"version\": 8") != std::string::npos,
-          "library masters and links are written as scene format version 8");
+    Check(encoded.find("\"version\": 9") != std::string::npos,
+          "library masters and links are written as scene format version 9");
     eg::Scene loaded;
     Check(eg::DeserializeScene(encoded, loaded, &error), "scene deserializes: " + error);
     Check(loaded.Objects().size() == 4, "scene round-trip preserves object count");
@@ -878,6 +978,9 @@ int main()
     TestSceneDuplicate();
     TestObjectTemplates();
     TestModelObjects();
+    TestScriptPaths();
+    TestScriptSerialization();
+    TestScriptEditsAreUndoable();
     TestWorldMatrix();
     TestViewportGroundIntersection();
     TestModelBoundsAndPicking();
