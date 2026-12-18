@@ -80,6 +80,43 @@ target_link_libraries(eg_renderer_interface INTERFACE eg_engine_core)
 # Optional embedded Python for ar-language scripts (see cmake/EGScripting.cmake).
 include(cmake/EGScripting.cmake)
 
+# Python installs on Windows (and the GitHub Actions runners) ship only the Release import
+# library (python3xx.lib); there is no python3xx_d.lib. FindPython3 still declares a Debug
+# configuration on Python3::Python, so Visual Studio's Debug generate step fails with
+# "IMPORTED_IMPLIB not set for imported target Python3::Python configuration Debug".
+# Fix: every configuration that lacks its own library falls back to the Release one.
+function(eg_engine_fix_imported_python_configs)
+    foreach(py_target IN ITEMS Python3::Python Python3::Module Python3::SABIModule)
+        if(NOT TARGET ${py_target})
+            continue()
+        endif()
+        get_target_property(py_type ${py_target} TYPE)
+        if(py_type STREQUAL "INTERFACE_LIBRARY")
+            continue()
+        endif()
+        get_target_property(py_implib_rel ${py_target} IMPORTED_IMPLIB_RELEASE)
+        if(NOT py_implib_rel)
+            get_target_property(py_implib_rel ${py_target} IMPORTED_IMPLIB)
+        endif()
+        get_target_property(py_loc_rel ${py_target} IMPORTED_LOCATION_RELEASE)
+        if(NOT py_loc_rel)
+            get_target_property(py_loc_rel ${py_target} IMPORTED_LOCATION)
+        endif()
+        foreach(py_config IN ITEMS DEBUG MINSIZEREL RELWITHDEBINFO)
+            get_target_property(py_implib_cfg ${py_target} IMPORTED_IMPLIB_${py_config})
+            if(NOT py_implib_cfg AND py_implib_rel)
+                set_property(TARGET ${py_target} PROPERTY IMPORTED_IMPLIB_${py_config} "${py_implib_rel}")
+            endif()
+            get_target_property(py_loc_cfg ${py_target} IMPORTED_LOCATION_${py_config})
+            if(NOT py_loc_cfg AND py_loc_rel)
+                set_property(TARGET ${py_target} PROPERTY IMPORTED_LOCATION_${py_config} "${py_loc_rel}")
+            endif()
+            set_property(TARGET ${py_target} PROPERTY MAP_IMPORTED_CONFIG_${py_config} RELEASE)
+        endforeach()
+    endforeach()
+endfunction()
+eg_engine_fix_imported_python_configs()
+
 if(BUILD_TESTING)
     add_executable(eg_engine_smoke_tests
         tests/SceneSmokeTests.cpp
