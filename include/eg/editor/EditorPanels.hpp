@@ -3,6 +3,7 @@
 #include <eg/engine/Scene.hpp>
 #include <eg/engine/RuntimeSession.hpp>
 #include <eg/engine/PhysicsWorld.hpp>
+#include <eg/engine/ScriptRuntime.hpp>
 #include <eg/editor/EditorCamera.hpp>
 #include <eg/editor/EditorHistory.hpp>
 #include <eg/editor/FrameTimeProfiler.hpp>
@@ -58,6 +59,9 @@ public:
     std::uint64_t SelectedObjectId() const { return m_selectedObjectId; }
     void AddRawMouseDelta(float deltaX, float deltaY);
     bool IsCameraCapturingMouse() const { return m_camera.IsFlying(); }
+    // Where the embedded script host lives. Call once at startup; scripts only start when a
+    // scene object has one, so a missing or unsupported Python never affects editing.
+    void SetScriptingConfig(ScriptRuntimeConfig config);
 
 private:
     void DrawSceneToolbar(Scene& scene);
@@ -73,6 +77,12 @@ private:
     std::vector<std::uint32_t> SelectedMeshFaceList() const;
     void ClearMeshSelection();
     void SetStatus(std::string message);
+    void AppendConsole(std::string line);
+    void StartScripts(Scene& runtimeScene);
+    void StopScripts();
+    void DrainScriptMessages();
+    void DrawScriptField(SceneObject& object, bool& editActivated, bool& editCommitted);
+    std::filesystem::path ScriptBaseDirectory() const;
     void DrawConsole(float height);
     void ProcessOnePendingAction(std::uintptr_t ownerWindow);
     void ApplyMaterialDialogResults(Scene& scene);
@@ -142,6 +152,15 @@ private:
     bool m_showViewportStats = true;
     RuntimeSession m_runtimeSession;
     std::unique_ptr<PhysicsWorld> m_physics; // Exists only while playing.
+    ScriptRuntimeConfig m_scriptConfig;
+    bool m_scriptConfigSet = false;
+    std::unique_ptr<ScriptRuntime> m_scripts; // Created on the first Play that has scripts.
+    bool m_scriptErrorShown = false;
+    // Script path being typed in Properties; only valid paths are copied to the object.
+    std::string m_scriptEdit;
+    std::uint64_t m_scriptEditObjectId = 0;
+    bool m_scriptFieldActive = false;
+    std::vector<std::string> m_scriptChoices;
     FrameTimeProfiler m_frameTimeProfiler;
     RecentScenes m_recentScenes;
     bool m_recentScenesLoaded = false;

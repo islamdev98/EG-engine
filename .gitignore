@@ -29,3 +29,7 @@ CMakeUserPresets.json
 # Zig outputs
 .zig-cache/
 zig-out/
+
+# Python bytecode
+__pycache__/
+*.pyc

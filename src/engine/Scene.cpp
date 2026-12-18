@@ -19,6 +19,38 @@ std::string_view ObjectTypeName(const ObjectType type)
     return index < std::size(names) ? names[index] : std::string_view{};
 }
 
+bool IsValidScriptPath(const std::string_view path)
+{
+    if (path.empty()) return true;
+    constexpr std::size_t kMaxLength = 260;
+    constexpr std::string_view kExtension = ".ar";
+    if (path.size() > kMaxLength || path.size() <= kExtension.size()) return false;
+    for (const char raw : path) {
+        const auto c = static_cast<unsigned char>(raw);
+        // Bytes >= 0x80 are UTF-8 (Arabic file names are expected here).
+        if (c < 0x20 || c == 0x7F || raw == ':' || raw == '*' || raw == '?' ||
+            raw == '"' || raw == '<' || raw == '>' || raw == '|')
+            return false;
+    }
+    const std::string_view tail = path.substr(path.size() - kExtension.size());
+    for (std::size_t i = 0; i < kExtension.size(); ++i) {
+        const char lower = tail[i] >= 'A' && tail[i] <= 'Z'
+            ? static_cast<char>(tail[i] - 'A' + 'a') : tail[i];
+        if (lower != kExtension[i]) return false;
+    }
+    std::size_t start = 0;
+    while (start <= path.size()) {
+        std::size_t end = path.find_first_of("/\\", start);
+        if (end == std::string_view::npos) end = path.size();
+        const std::string_view part = path.substr(start, end - start);
+        // Empty parts reject leading separators (absolute paths) and "a//b".
+        if (part.empty() || part == "..") return false;
+        if (end == path.size()) break;
+        start = end + 1;
+    }
+    return true;
+}
+
 std::optional<ObjectType> ObjectTypeFromString(const std::string_view name)
 {
     for (std::size_t index = 0; index < static_cast<std::size_t>(ObjectType::Count); ++index) {

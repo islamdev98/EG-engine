@@ -26,7 +26,7 @@
 -->
 
 > [!NOTE]
-> EG Engine is an early prototype. The scene editor is usable today, but **Event Sheets, C++ scripting, and physics are not implemented yet**.
+> EG Engine is an early prototype. The scene editor is usable today, and objects can run **ar language scripts** in Play mode (see [docs/scripting.md](docs/scripting.md)). **Event Sheets and C++ scripting are not implemented yet.**
 
 ## 📖 Overview
 
@@ -64,7 +64,8 @@ The goal of EG Engine is to let creators build 3D scenes and game logic visually
 
 **Scenes and runtime**
 
-- Versioned `.egscene` JSON files (current format: v8, loads v1–v7)
+- Versioned `.egscene` JSON files (current format: v9, loads v1–v8)
+- Per-object **ar language scripts** (`.ar`, Arabic keywords) with `عند_البدء` / `عند_التحديث` hooks, run in Play mode on the play copy of the scene (embedded CPython)
 - Up to ten recent scenes, remembered between sessions
 - Play / Pause / Stop on a copy of the scene with a fixed 60 Hz step, so Stop restores your edit scene
 
@@ -174,7 +175,8 @@ If the editor fails to start, it shows the initialization stage that failed and 
 | Math | DirectXMath |
 | FBX import | ufbx |
 | Image decoding | stb_image |
-| Physics (planned) | Jolt Physics |
+| Physics | Jolt Physics |
+| Scripting | Embedded CPython + [ar language](https://github.com/islamdev98/Ar.Language) |
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency licenses.
 
@@ -211,6 +213,7 @@ EG-engine/
 
 - [ ] Interactive D3D12 validation and renderer hardening (the model import/Apply/Edit flow has had a partial manual pass on D3D11; the full manual checklist is still outstanding)
 - [ ] Jolt Physics integration (first version: static, dynamic and kinematic bodies during Play; needs testing)
+- [x] Object scripting with ar language (embedded Python; prototype)
 - [ ] Event Sheet editing
 - [ ] Optional C++ scripting
 - [ ] Mesh and texture hot reload

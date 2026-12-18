@@ -29,7 +29,7 @@
 namespace eg {
 namespace {
 
-constexpr std::uint64_t kSceneFormatVersion = 8;
+constexpr std::uint64_t kSceneFormatVersion = 9;
 constexpr std::size_t kMaximumDocumentBytes = 64U * 1024U * 1024U;
 
 struct JsonValue {
@@ -580,6 +580,13 @@ bool ReadObject(const JsonValue& value, SceneObject& result, const std::uint64_t
         }
     }
 
+    if (formatVersion >= 9) {
+        // The path is executed in Play mode, so an escaping or absolute path
+        // makes the whole document invalid instead of being silently kept.
+        if (!ReadString(*object, "script", result.script) || !IsValidScriptPath(result.script))
+            return false;
+    }
+
     // Shape and editable-mesh data are optional so older documents still load.
     const JsonValue* shapeValue = Find(*object, "shape");
     if (shapeValue != nullptr) {
@@ -749,6 +756,10 @@ bool WriteSerializedObject(std::ostringstream& stream, const SceneObject& object
         SetError(error, "Scene contains an unsupported object type.");
         return false;
     }
+    if (!IsValidScriptPath(object.script)) {
+        SetError(error, "Scene contains an invalid script path.");
+        return false;
+    }
     stream << "\n    {\"id\": \"" << id << "\", \"templateId\": \"" << templateId
            << "\", \"type\": \"" << typeName << "\", \"name\": ";
     WriteEscaped(stream, object.name);
@@ -770,6 +781,8 @@ bool WriteSerializedObject(std::ostringstream& stream, const SceneObject& object
     }
     stream << "}, \"material\": ";
     if (!WriteMaterialObject(stream, object.material, materialError, error)) return false;
+    stream << ", \"script\": ";
+    WriteEscaped(stream, object.script);
     stream << ", \"modelPath\": ";
     WriteEscaped(stream, object.modelPath);
     stream << ", \"modelHash\": \"" << object.modelHash << "\", \"materialSlots\": [";
@@ -933,7 +946,7 @@ bool DeserializeScene(const std::string_view input, Scene& scene, std::string* e
     const auto* version = versionValue == nullptr ? nullptr : std::get_if<double>(&versionValue->value);
     if (version == nullptr || (*version != 1.0 && *version != 2.0 && *version != 3.0 &&
         *version != 4.0 && *version != 5.0 && *version != 6.0 && *version != 7.0 &&
-        *version != static_cast<double>(kSceneFormatVersion))) {
+        *version != 8.0 && *version != static_cast<double>(kSceneFormatVersion))) {
         SetError(error, "Unsupported or missing EG Engine scene format version.");
         return false;
     }

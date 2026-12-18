@@ -67,3 +67,17 @@ consult their upstream notices when redistributing the complete dependency tree.
 - Version: tag `v5.6.0`.
 - License: MIT License.
 - Full license text: included in the upstream `LICENSE` file.
+
+## ar_lang (ar language, "ltc")
+
+- Used for: compiling and running `.ar` object scripts (`third_party/ar_lang`, run by the embedded
+  Python runtime in Play mode).
+- Source: https://github.com/islamdev98/Ar.Language (copy recorded in `third_party/ar_lang/VENDORED.md`).
+- License: custom license stated in that project's README; no license file is shipped with its
+  source. Redistribution terms must be confirmed by the project owner.
+
+## Python
+
+- Used for: the embedded interpreter that hosts ar_lang scripts (linked at build time; the
+  Windows CI artifact also bundles the standard library).
+- License: Python Software Foundation License, https://docs.python.org/3/license.html

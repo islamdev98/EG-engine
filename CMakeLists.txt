@@ -77,6 +77,9 @@ add_library(eg_renderer_interface INTERFACE)
 target_include_directories(eg_renderer_interface INTERFACE include)
 target_link_libraries(eg_renderer_interface INTERFACE eg_engine_core)
 
+# Optional embedded Python for ar-language scripts (see cmake/EGScripting.cmake).
+include(cmake/EGScripting.cmake)
+
 if(BUILD_TESTING)
     add_executable(eg_engine_smoke_tests
         tests/SceneSmokeTests.cpp
@@ -204,7 +207,7 @@ add_library(eg_editor_panels STATIC
     src/editor/SceneViewportRenderer.cpp
 )
 target_include_directories(eg_editor_panels PUBLIC include)
-target_link_libraries(eg_editor_panels PUBLIC eg_engine_core eg_imgui imguizmo DirectXMath)
+target_link_libraries(eg_editor_panels PUBLIC eg_engine_core eg_scripting eg_imgui imguizmo DirectXMath)
 eg_engine_enable_strict_warnings(eg_editor_panels)
 
 add_library(eg_diligent_renderer STATIC src/render/DiligentRenderer.cpp)
@@ -241,6 +244,9 @@ target_compile_definitions(eg_diligent_renderer PRIVATE ImTextureID=void*)
 target_compile_definitions(eg_engine_editor PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN)
 eg_engine_enable_strict_warnings(eg_engine_editor)
 set_target_properties(eg_engine_editor PROPERTIES OUTPUT_NAME "EGEngine")
+if(COMMAND eg_install_scripting)
+    eg_install_scripting(eg_engine_editor)
+endif()
 file(GLOB EG_ENGINE_SHADER_FILES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/assets/shaders/*")
 add_custom_command(TARGET eg_engine_editor POST_BUILD
