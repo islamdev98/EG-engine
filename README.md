@@ -54,7 +54,7 @@ renderer.
 | **Model import** | Static `.fbx` |
 | **Logic** | Per-scene Event Sheets (conditions and actions), run in Play mode |
 | **UI** | Dear ImGui + ImGuizmo |
-| **License** | [AGPL-3.0](LICENSE) |
+
 
 
 ---
