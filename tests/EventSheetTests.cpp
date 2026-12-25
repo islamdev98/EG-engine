@@ -2571,6 +2571,7 @@ void TestSceneStack()
         switchAction(sceneA, push->id, eg::ActionKind::PauseSceneAndStart, "\"B\"");
         setX(sceneA, push->id, cubeA, "7");
         eg::Event* after = sceneA.Events().AddEvent();
+        tickCountEquals(sceneA, after->id, "1");
         setX(sceneA, after->id, cubeA, "9");
 
         eg::Scene sceneB;
